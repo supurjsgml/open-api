@@ -1,10 +1,10 @@
 use std::cmp::Ordering;
-use std::sync::LazyLock;
-use std::time::Duration;
+use std::sync::{Arc, LazyLock};
+use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use regex::Regex;
-use tokio::sync::mpsc;
+use tokio::sync::{RwLock, mpsc};
 use tokio_stream::wrappers::ReceiverStream;
 use tracing::{error, info, warn};
 
@@ -23,12 +23,19 @@ static VALID_MODEL_REGEX: LazyLock<Regex> =
 
 /// Gemini API 인증 헤더명
 const GEMINI_API_KEY_HEADER: &str = "x-goog-api-key";
+/// 단일 요청 최대 출력 토큰 상한
+const MAX_OUTPUT_TOKENS: u32 = 8_192;
+/// 모델 목록 인메모리 캐시 유효시간 (15분)
+const MODEL_CACHE_TTL_SECS: u64 = 15 * 60;
 /// 멀티모달 스트리밍 요청 타임아웃 (180초)
 const STREAM_REQUEST_TIMEOUT_SECS: u64 = 180;
 /// 프롬프트 미입력 및 이미지 첨부 시 사용할 기본 프롬프트
 const DEFAULT_IMAGE_PROMPT: &str = "첨부된 이미지를 분석하고 핵심 내용을 설명해 주세요.";
 /// 프롬프트 미입력 및 텍스트 단독 요약 시 사용할 기본 프롬프트
 const DEFAULT_TEXT_PROMPT: &str = "다음 웹페이지 내용을 핵심 위주로 요약해 주세요.";
+
+/// 모델 목록 인메모리 캐시 타입 별칭
+pub type ModelListCache = Arc<RwLock<Option<(Vec<GeminiModelResDTO>, Instant)>>>;
 
 /// 허용되는 Gemini 모델 ID 형식인지 검증합니다.
 pub fn is_valid_model(model: &str) -> bool {
@@ -96,7 +103,7 @@ pub fn build_multimodal_request(req_dto: GeminiReqDTO) -> GeminiApiRequest {
     };
 
     parts.push(Part::text(combined_prompt));
-    GeminiApiRequest::from_parts(parts)
+    GeminiApiRequest::from_parts(parts, MAX_OUTPUT_TOKENS)
 }
 
 /// 본문·프롬프트·첨부 이미지를 결합하여 Gemini SSE 스트리밍 결과를 비동기 스트림(`ReceiverStream`)으로 반환합니다.
@@ -296,6 +303,16 @@ fn extract_text_from_response(response: &GeminiApiResponse) -> Option<String> {
 
 /// 사용 가능한 Gemini 모델 목록을 조회하고 우선순위에 따라 정렬하여 반환합니다.
 pub async fn get_model_list(state: &AppState) -> Vec<GeminiModelResDTO> {
+    {
+        let cache = state.model_list_cache.read().await;
+        if let Some((ref models, expires_at)) = *cache
+            && Instant::now() < expires_at
+            && !models.is_empty()
+        {
+            return models.clone();
+        }
+    }
+
     let api_key = state.config.keys.gemini_api_key.trim();
     if api_key.is_empty() {
         warn!("Gemini API key is empty; returning fallback models");
@@ -362,9 +379,14 @@ pub async fn get_model_list(state: &AppState) -> Vec<GeminiModelResDTO> {
     // 우선순위에 따라 정렬 (Flash 모델 우선 -> 최신 버전 우선 -> 정식 버전 우선 -> 이름순)
     filtered.sort_by(compare_models);
 
-    // 첫 번째 모델을 기본 모델로 설정
+    // 첫 번째 모델을 기본 모델로 설정 및 유효 목록 캐싱
     if let Some(first) = filtered.first_mut() {
         first.is_default = true;
+        let mut cache = state.model_list_cache.write().await;
+        *cache = Some((
+            filtered.clone(),
+            Instant::now() + Duration::from_secs(MODEL_CACHE_TTL_SECS),
+        ));
     }
 
     filtered

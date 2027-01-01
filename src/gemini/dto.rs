@@ -29,17 +29,27 @@ pub struct GeminiReqDTO {
     pub images: Option<Vec<ImageAttachment>>,
 }
 
+/// Gemini API 생성 설정
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GenerationConfig {
+    pub max_output_tokens: u32,
+}
+
 /// Gemini API 요청 바디
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct GeminiApiRequest {
     pub contents: Vec<Content>,
+    #[serde(rename = "generationConfig", skip_serializing_if = "Option::is_none")]
+    pub generation_config: Option<GenerationConfig>,
 }
 
 impl GeminiApiRequest {
-    /// 멀티모달 파트 목록으로 Gemini API 요청 객체를 생성하는 생성자 함수
-    pub fn from_parts(parts: Vec<Part>) -> Self {
+    /// 멀티모달 파트 목록과 출력 토큰 상한으로 Gemini API 요청 객체를 생성하는 생성자 함수
+    pub fn from_parts(parts: Vec<Part>, max_output_tokens: u32) -> Self {
         Self {
             contents: vec![Content { parts }],
+            generation_config: Some(GenerationConfig { max_output_tokens }),
         }
     }
 }

@@ -28,6 +28,7 @@ use crate::common::logging::{AxiomBatchSender, LokiSender};
 use crate::common::util::web_client_util;
 use crate::config::AppConfig;
 use crate::gemini::controller::TokenCache;
+use crate::gemini::service::ModelListCache;
 
 /// 애플리케이션 전역 공유 상태
 /// `Arc<AppState>` 형태로 각 핸들러에 주입되어 스레드 안전하게 공유됩니다.
@@ -36,6 +37,7 @@ pub struct AppState {
     pub http_client: reqwest::Client,
     pub redis_client: Option<redis::Client>,
     pub token_cache: TokenCache,
+    pub model_list_cache: ModelListCache,
     pub axiom_sender: AxiomBatchSender,
     pub loki_sender: LokiSender,
 }
@@ -49,6 +51,7 @@ impl AppState {
         let redis_client = redis::Client::open(redis_url).ok();
 
         let token_cache: TokenCache = Arc::new(RwLock::new(HashMap::new()));
+        let model_list_cache: ModelListCache = Arc::new(RwLock::new(None));
 
         let axiom_sender = AxiomBatchSender::start(&config.axiom);
         let loki_sender = LokiSender::start(&config.loki);
@@ -59,6 +62,7 @@ impl AppState {
             http_client,
             redis_client,
             token_cache,
+            model_list_cache,
             axiom_sender,
             loki_sender,
         }

@@ -4,51 +4,64 @@ use tracing::{error, info};
 
 use crate::AppState;
 
-/// 일일 최대 요약 요청 제한 횟수
-const DAILY_LIMIT: i64 = 50;
 /// Redis 키 접두사
 const KEY_PREFIX: &str = "rate:limit:";
 
+/// 일일 호출 제한 판정 결과
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RateLimitDecision {
+    Allowed,
+    LimitExceeded,
+    Unavailable,
+}
+
 /// 이메일과 Google 고유 식별자(sub)를 기반으로 일일 제한 초과 여부를 검사합니다.
-/// 제한 이내이면 `true`, 제한을 초과했거나 식별자가 없으면 `false`를 반환합니다.
+/// 운영(`prod`) 환경에서는 Redis 장애 시 Fail-Closed(`Unavailable`)로 차단합니다.
 pub async fn check_limit(
     state: &AppState,
     email: Option<&str>,
     google_sub_id: Option<&str>,
-) -> bool {
+) -> RateLimitDecision {
     // 관리자 이메일 목록에 포함된 경우 횟수 제한 없이 즉시 통과
-    if let Some(em) = email {
-        if state.config.admin_emails.iter().any(|admin| admin == em) {
-            info!(
-                "[RateLimit] Admin bypass triggered for email: {} (sub: {:?})",
-                em, google_sub_id
-            );
-            return true;
-        }
+    if let Some(em) = email
+        && state.config.admin_emails.iter().any(|admin| admin == em)
+    {
+        info!(
+            "[RateLimit] Admin bypass triggered for email: {} (sub: {:?})",
+            em, google_sub_id
+        );
+        return RateLimitDecision::Allowed;
     }
 
     let sub_id = match google_sub_id {
         Some(s) if !s.trim().is_empty() => s,
-        _ => return false,
+        _ => return RateLimitDecision::LimitExceeded,
     };
 
+    let daily_limit = state.config.daily_limit.max(1);
+    let is_prod = state.config.profile == "prod";
+
     let Some(ref client) = state.redis_client else {
-        // Redis 클라이언트가 설정되지 않은 환경에서는 서비스 중단을 막기 위해 통과 처리 (Fail-open)
-        return true;
+        if is_prod {
+            error!("[RateLimit] Redis client unavailable in prod; blocking request");
+            return RateLimitDecision::Unavailable;
+        }
+        return RateLimitDecision::Allowed;
     };
 
     let today = Local::now().format("%Y%m%d").to_string();
     let key = format!("{}{}:{}", KEY_PREFIX, today, sub_id);
 
     let Ok(mut conn) = client.get_multiplexed_async_connection().await else {
-        error!(
-            "[RateLimit] Redis error occurred for sub: {}. Falling back to allow.",
-            sub_id
-        );
-        return true;
+        error!("[RateLimit] Redis connection error for sub: {}", sub_id);
+        return if is_prod {
+            RateLimitDecision::Unavailable
+        } else {
+            RateLimitDecision::Allowed
+        };
     };
 
-    // Redis INCR 명령어로 카운트를 1 증가시키고 현재 값을 가져옵니다.
+    // Redis INCR 명령어로 카운트를 원자적으로 1 증가시키고 현재 값을 가져옵니다.
     let count: redis::RedisResult<i64> = conn.incr(&key, 1).await;
     match count {
         Ok(current_count) => {
@@ -61,27 +74,30 @@ pub async fn check_limit(
                     .and_local_timezone(Local)
                     .single()
                 {
-                    let seconds_until_midnight = (tomorrow - now).num_seconds().max(1) as u64;
-                    let _: redis::RedisResult<()> =
-                        conn.expire(&key, seconds_until_midnight as i64).await;
+                    let seconds_until_midnight = (tomorrow - now).num_seconds().max(1);
+                    let _: redis::RedisResult<()> = conn.expire(&key, seconds_until_midnight).await;
                 }
             }
 
-            if current_count > DAILY_LIMIT {
+            if current_count > daily_limit {
                 info!(
                     "[RateLimit] User {} (email: {:?}) exceeded daily limit of {}",
-                    sub_id, email, DAILY_LIMIT
+                    sub_id, email, daily_limit
                 );
-                return false;
+                return RateLimitDecision::LimitExceeded;
             }
-            true
+            RateLimitDecision::Allowed
         }
         Err(e) => {
             error!(
-                "[RateLimit] Redis error occurred for sub: {}. Falling back to allow. Error: {}",
+                "[RateLimit] Redis INCR error for sub: {}. Error: {}",
                 sub_id, e
             );
-            true
+            if is_prod {
+                RateLimitDecision::Unavailable
+            } else {
+                RateLimitDecision::Allowed
+            }
         }
     }
 }

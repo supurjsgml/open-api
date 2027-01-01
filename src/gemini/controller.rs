@@ -16,10 +16,15 @@ use crate::AppState;
 use crate::common::dto::ApiBodyResponse;
 use crate::common::util::api_res_util;
 use crate::gemini::dto::{GeminiModelResDTO, GeminiReqDTO};
-use crate::gemini::{rate_limit, service};
+use crate::gemini::rate_limit::{self, RateLimitDecision};
+use crate::gemini::service;
 
 /// 멀티모달 요약 요청 최대 바디 크기 (15 MiB)
 const MAX_SUMMARIZE_BODY_BYTES: usize = 15 * 1024 * 1024;
+/// 인메모리 토큰 캐시 최대 엔트리 수
+const MAX_TOKEN_CACHE_SIZE: usize = 1_000;
+/// 인메모리 토큰 캐시 최대 TTL (10분)
+const MAX_TOKEN_CACHE_TTL_MS: u64 = 600_000;
 /// 분석 텍스트 최대 허용 길이 (문자 수 기준)
 const MAX_TEXT_LENGTH: usize = 200_000;
 /// 프롬프트 최대 허용 길이 (문자 수 기준)
@@ -55,6 +60,7 @@ pub struct TokenInfo {
     pub email: Option<String>,
     pub aud: Option<String>,
     pub azp: Option<String>,
+    pub expires_in: Option<String>,
     pub error: Option<String>,
 }
 
@@ -134,12 +140,20 @@ pub async fn summarize(
         .or(token_info.email.as_deref());
 
     // 일일 호출 횟수 제한 검사
-    let allowed = rate_limit::check_limit(&state, token_info.email.as_deref(), sub_id).await;
-
-    if !allowed {
-        return plain_text_response(
-            "ERROR: 일일 요약 제한 횟수(50회)를 초과했습니다. 내일 다시 이용해 주세요.",
-        );
+    match rate_limit::check_limit(&state, token_info.email.as_deref(), sub_id).await {
+        RateLimitDecision::Allowed => {}
+        RateLimitDecision::LimitExceeded => {
+            let limit = state.config.daily_limit.max(1);
+            return plain_text_response(&format!(
+                "ERROR: 일일 요약 제한 횟수({}회)를 초과했습니다. 내일 다시 이용해 주세요.",
+                limit
+            ));
+        }
+        RateLimitDecision::Unavailable => {
+            return plain_text_response(
+                "ERROR: 현재 사용량 확인 서비스에 일시적인 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.",
+            );
+        }
     }
 
     // 비동기 텍스트 스트림 생성 및 압축 버퍼링 우회 헤더 반환
@@ -153,6 +167,18 @@ pub async fn summarize(
         .header("X-Accel-Buffering", "no")
         .body(body)
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+/// Google 토큰의 남은 만료시간(expires_in)을 반영해 캐시 TTL(ms)을 계산합니다.
+pub fn resolve_token_cache_ttl_ms(token_info: &TokenInfo) -> u64 {
+    let Some(raw) = token_info.expires_in.as_deref() else {
+        return MAX_TOKEN_CACHE_TTL_MS;
+    };
+    match raw.trim().parse::<u64>() {
+        Ok(0) => 0,
+        Ok(secs) => secs.saturating_mul(1000).min(MAX_TOKEN_CACHE_TTL_MS),
+        Err(_) => MAX_TOKEN_CACHE_TTL_MS,
+    }
 }
 
 /// 허용된 OAuth Client ID 목록이 설정된 경우 토큰의 aud 또는 azp 일치 여부를 확인합니다.
@@ -302,9 +328,14 @@ async fn verify_google_token(state: &AppState, token: &str) -> Option<TokenInfo>
             "[Gemini Auth] Successfully verified user - email: {:?}, sub: {:?}, user_id: {:?}",
             info.email, info.sub, info.user_id
         );
-        // 10분(600,000ms) 동안 인메모리 캐시에 저장
-        let mut cache = state.token_cache.write().await;
-        cache.insert(token.to_string(), CachedToken::new(info.clone(), 600_000));
+        // 남은 토큰 유효시간과 최대 10분 중 짧은 값으로 제한하며 최대 엔트리 수 이하일 때만 캐싱
+        let ttl_ms = resolve_token_cache_ttl_ms(&info);
+        if ttl_ms > 0 {
+            let mut cache = state.token_cache.write().await;
+            if cache.len() < MAX_TOKEN_CACHE_SIZE {
+                cache.insert(token.to_string(), CachedToken::new(info.clone(), ttl_ms));
+            }
+        }
         Some(info)
     } else {
         warn!("[Gemini Auth] Token info response was invalid");
