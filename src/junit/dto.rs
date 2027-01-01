@@ -1,8 +1,7 @@
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
 
 /// 좌석 배정 가격 원본 DTO
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SeatAssignPriceDto {
     pub product_turn_price_sequence: Option<i64>,
@@ -24,7 +23,7 @@ pub struct SeatAssignPriceDto {
 
 /// 주문 좌석 배정 가격 응답 DTO
 /// `partner_pattern_code` 필드는 JSON 응답 직렬화 시 제외됩니다.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OrderSeatAssignPriceResponseDto {
     pub product_turn_price_sequence: Option<i64>,

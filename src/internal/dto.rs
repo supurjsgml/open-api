@@ -1,8 +1,7 @@
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
 
 /// 대시보드 주간 방문자 통계 응답 DTO
-#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DashboardStatsDTO {
     pub label: String,
@@ -16,7 +15,7 @@ pub struct DashboardStatsDTO {
 
 /// 페이지별 누적 방문 횟수 응답 DTO
 /// 각 필드명을 대문자로 시작하는 JSON 키(`Main`, `Camel` 등)로 직렬화합니다.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PageVisitsDTO {
     #[serde(rename = "Main")]
     pub main: i64,
@@ -31,7 +30,7 @@ pub struct PageVisitsDTO {
 }
 
 /// 방문자 히트(조회수 증가) 요청 DTO
-#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VisitorHitReqDTO {
     pub page_name: Option<String>,

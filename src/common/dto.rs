@@ -1,5 +1,4 @@
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
 
 use crate::common::core::get_current_uuid;
 use crate::common::enums::MessageEnum;
@@ -7,7 +6,7 @@ use crate::common::util::messages_utils;
 
 /// 공통 페이징 계산 및 SQL LIMIT 구문 생성을 담당하는 구조체
 /// #[serde(rename_all = "camelCase")]는 snake_case 필드명을 JSON 직렬화 시 camelCase로 자동 변환합니다.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PageDTO {
     pub page_no: i32,
@@ -72,7 +71,7 @@ impl PageDTO {
 }
 
 /// API 성공 응답 헤더 구조체
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HeaderSuccess {
     pub uuid: Option<String>,
     pub code: String,
@@ -101,7 +100,7 @@ impl HeaderSuccess {
 }
 
 /// API 에러 응답 헤더 구조체
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HeaderError {
     pub uuid: Option<String>,
     pub code: String,
@@ -137,7 +136,7 @@ impl HeaderError {
 }
 
 /// API 문서 표준 성공 응답 래퍼
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ApiDocumentSuccess<T> {
     pub header: Option<HeaderSuccess>,
     pub data: Option<T>,
@@ -145,7 +144,7 @@ pub struct ApiDocumentSuccess<T> {
 }
 
 /// 전역 에러 처리기가 반환하는 표준 에러 응답 래퍼
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ApiDocumentError<T> {
     pub header: Option<HeaderError>,
     pub data: Option<T>,
@@ -173,14 +172,14 @@ impl<T> ApiDocumentError<T> {
 }
 
 /// 공통 요청 바디 래퍼
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ApiBodyRequest<T> {
     pub data: T,
     pub page: Option<PageDTO>,
 }
 
 /// 컨트롤러 공통 응답 바디 래퍼
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ApiBodyResponse<T> {
     pub success: bool,
     pub header: Option<HeaderSuccess>,
@@ -204,7 +203,7 @@ impl<T> Default for ApiBodyResponse<T> {
 }
 
 /// 보일러플레이트 파일 생성 요청 DTO
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileGenReqDTO {
     #[serde(default)]
@@ -234,7 +233,7 @@ impl FileGenReqDTO {
 }
 
 /// 기본 HTTP 결과 코드/메시지 DTO
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HttpResponseDto {
     pub result_code: String,
@@ -251,7 +250,7 @@ impl Default for HttpResponseDto {
 }
 
 /// 결과 코드, 메시지, 데이터를 함께 담는 응답 DTO
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApiDataResponse<T> {
     pub result_code: String,

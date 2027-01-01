@@ -1,10 +1,9 @@
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
 
 /// 멀티모달 분석용 첨부 이미지 DTO
-#[derive(Clone, Default, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub struct ImageAttachment {
     #[serde(rename = "mimeType", default)]
     pub mime_type: String,
@@ -22,7 +21,7 @@ impl fmt::Debug for ImageAttachment {
 }
 
 /// Gemini 요약 요청 DTO
-#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct GeminiReqDTO {
     pub text: Option<String>,
     pub prompt: Option<String>,
@@ -114,7 +113,7 @@ pub struct ResPart {
 
 /// Gemini 사용 가능 모델 조회 응답 DTO
 /// `#[serde(rename_all = "camelCase")]`를 통해 Rust의 snake_case 필드명을 JSON의 camelCase로 자동 매핑합니다.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GeminiModelResDTO {
     /// 모델 식별자 (예: gemini-3.7-flash)
