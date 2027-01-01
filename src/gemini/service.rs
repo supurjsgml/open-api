@@ -6,7 +6,7 @@ use futures_util::StreamExt;
 use regex::Regex;
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
-use tracing::{error, info};
+use tracing::{error, info, warn};
 
 use crate::AppState;
 use crate::gemini::dto::{
@@ -17,13 +17,24 @@ use crate::gemini::dto::{
 /// 버전 번호 추출용 정규표현식 (예: gemini-3.7-flash -> 3.7)
 static VERSION_REGEX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"gemini-(\d+(?:\.\d+)?)").expect("Invalid regex"));
+/// 허용되는 Gemini 모델 식별자 검증 정규표현식 (경로/쿼리 주입 차단)
+static VALID_MODEL_REGEX: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^gemini-[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$").expect("Invalid regex"));
 
+/// Gemini API 인증 헤더명
+const GEMINI_API_KEY_HEADER: &str = "x-goog-api-key";
 /// 멀티모달 스트리밍 요청 타임아웃 (180초)
 const STREAM_REQUEST_TIMEOUT_SECS: u64 = 180;
 /// 프롬프트 미입력 및 이미지 첨부 시 사용할 기본 프롬프트
 const DEFAULT_IMAGE_PROMPT: &str = "첨부된 이미지를 분석하고 핵심 내용을 설명해 주세요.";
 /// 프롬프트 미입력 및 텍스트 단독 요약 시 사용할 기본 프롬프트
 const DEFAULT_TEXT_PROMPT: &str = "다음 웹페이지 내용을 핵심 위주로 요약해 주세요.";
+
+/// 허용되는 Gemini 모델 ID 형식인지 검증합니다.
+pub fn is_valid_model(model: &str) -> bool {
+    let trimmed = model.trim();
+    VALID_MODEL_REGEX.is_match(trimmed) && !trimmed.contains("..")
+}
 
 /// Data URL 접두어(`data:...;base64,`)가 포함된 경우 순수 Base64 구간만 잘라 반환합니다.
 pub fn strip_base64_prefix_str(data: &str) -> &str {
@@ -95,22 +106,42 @@ pub async fn get_summary(
 ) -> ReceiverStream<Result<String, std::convert::Infallible>> {
     let (tx, rx) = mpsc::channel(32);
 
+    let api_key = state.config.keys.gemini_api_key.trim().to_string();
+    if api_key.is_empty() {
+        error!("Gemini API key is not configured");
+        let _ = tx
+            .send(Ok(
+                "ERROR: AI 서비스 설정이 올바르지 않습니다. 관리자에게 문의해 주세요.".to_string(),
+            ))
+            .await;
+        return ReceiverStream::new(rx);
+    }
+
     let model = match req_dto.model.as_deref() {
-        Some(m) if !m.trim().is_empty() => m.trim().to_string(),
+        Some(m) if !m.trim().is_empty() => {
+            let trimmed = m.trim();
+            if !is_valid_model(trimmed) {
+                warn!("Blocked invalid Gemini model name: {}", trimmed);
+                let _ = tx
+                    .send(Ok("ERROR: 허용되지 않은 모델명입니다.".to_string()))
+                    .await;
+                return ReceiverStream::new(rx);
+            }
+            trimmed.to_string()
+        }
         _ => "gemini-2.5-flash".to_string(),
     };
 
-    // 실시간 토큰 수신을 위한 SSE(`alt=sse`) 스트리밍 엔드포인트 URL 구성
+    // 실시간 토큰 수신을 위한 SSE(`alt=sse`) 스트리밍 엔드포인트 URL 구성 (API 키는 헤더로 전달)
     let stream_url = format!(
-        "{}?alt=sse&key={}",
+        "{}?alt=sse",
         state
             .config
             .rest_api
             .gemini
             .generate_content
             .replace("{model}", &model)
-            .replace("generateContent", "streamGenerateContent"),
-        state.config.keys.gemini_api_key
+            .replace("generateContent", "streamGenerateContent")
     );
 
     let request_body = build_multimodal_request(req_dto);
@@ -121,6 +152,7 @@ pub async fn get_summary(
             .post(&stream_url)
             .timeout(Duration::from_secs(STREAM_REQUEST_TIMEOUT_SECS))
             .header("Content-Type", "application/json")
+            .header(GEMINI_API_KEY_HEADER, &api_key)
             .json(&request_body)
             .send()
             .await;
@@ -139,8 +171,8 @@ pub async fn get_summary(
                     );
                     let _ = tx
                         .send(Ok(format!(
-                            "ERROR: AI 서비스와의 통신 중 오류가 발생했습니다: HTTP {}",
-                            status
+                            "ERROR: AI 서비스와의 통신 중 오류가 발생했습니다. (HTTP {})",
+                            status.as_u16()
                         )))
                         .await;
                     return;
@@ -157,12 +189,11 @@ pub async fn get_summary(
                             consume_sse_lines(&mut raw_buffer, &tx).await;
                         }
                         Err(e) => {
-                            error!("Gemini API Stream Chunk Error: {}", e);
+                            error!("Gemini API Stream Chunk Error: {}", e.without_url());
                             let _ = tx
-                                .send(Ok(format!(
-                                    "ERROR: AI 서비스와의 통신 중 오류가 발생했습니다: {}",
-                                    e
-                                )))
+                                .send(Ok(
+                                    "ERROR: AI 서비스와의 통신 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.".to_string(),
+                                ))
                                 .await;
                             return;
                         }
@@ -175,12 +206,11 @@ pub async fn get_summary(
                 }
             }
             Err(e) => {
-                error!("Gemini API Request Error: {}", e);
+                error!("Gemini API Request Error: {}", e.without_url());
                 let _ = tx
-                    .send(Ok(format!(
-                        "ERROR: AI 서비스와의 통신 중 오류가 발생했습니다: {}",
-                        e
-                    )))
+                    .send(Ok(
+                        "ERROR: AI 서비스와의 통신 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.".to_string(),
+                    ))
                     .await;
             }
         }
@@ -266,16 +296,22 @@ fn extract_text_from_response(response: &GeminiApiResponse) -> Option<String> {
 
 /// 사용 가능한 Gemini 모델 목록을 조회하고 우선순위에 따라 정렬하여 반환합니다.
 pub async fn get_model_list(state: &AppState) -> Vec<GeminiModelResDTO> {
-    let list_url = format!(
-        "{}?key={}",
-        state.config.rest_api.gemini.base_url, state.config.keys.gemini_api_key
-    );
-    info!(
-        "Fetching Gemini models from: {}",
-        state.config.rest_api.gemini.base_url
-    );
+    let api_key = state.config.keys.gemini_api_key.trim();
+    if api_key.is_empty() {
+        warn!("Gemini API key is empty; returning fallback models");
+        return fallback_models();
+    }
 
-    let response = match state.http_client.get(&list_url).send().await {
+    let list_url = &state.config.rest_api.gemini.base_url;
+    info!("Fetching Gemini models from: {}", list_url);
+
+    let response = match state
+        .http_client
+        .get(list_url)
+        .header(GEMINI_API_KEY_HEADER, api_key)
+        .send()
+        .await
+    {
         Ok(resp) if resp.status().is_success() => resp,
         Ok(resp) => {
             error!(
@@ -285,7 +321,7 @@ pub async fn get_model_list(state: &AppState) -> Vec<GeminiModelResDTO> {
             return fallback_models();
         }
         Err(e) => {
-            error!("Failed to fetch models from Gemini API: {}", e);
+            error!("Failed to fetch models from Gemini API: {}", e.without_url());
             return fallback_models();
         }
     };
@@ -293,7 +329,10 @@ pub async fn get_model_list(state: &AppState) -> Vec<GeminiModelResDTO> {
     let body: GeminiModelListResponse = match response.json().await {
         Ok(b) => b,
         Err(e) => {
-            error!("Failed to parse Gemini models response: {}", e);
+            error!(
+                "Failed to parse Gemini models response: {}",
+                e.without_url()
+            );
             return fallback_models();
         }
     };
@@ -339,7 +378,10 @@ fn is_valid_generation_model(model: &GeminiModelInfo) -> bool {
     let Some(ref methods) = model.supported_generation_methods else {
         return false;
     };
-    name.starts_with("models/gemini-") && methods.iter().any(|m| m == "generateContent")
+    let Some(id) = name.strip_prefix("models/") else {
+        return false;
+    };
+    is_valid_model(id) && methods.iter().any(|m| m == "generateContent")
 }
 
 /// 모델 정렬 비교 함수

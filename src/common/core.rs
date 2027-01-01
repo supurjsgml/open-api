@@ -104,6 +104,16 @@ pub async fn security_origin_middleware(
         || request_uri.starts_with("/v3/api-docs")
         || request_uri.starts_with("/swagger-resources");
 
+    // 운영 환경의 Gemini 요약 API는 허용된 Origin 헤더가 필수
+    if state.config.profile == "prod" && request_uri == "/api/gemini/summarize" {
+        let is_allowed = origin.is_some_and(|origin_val| {
+            state.config.allowed_origins.iter().any(|o| o == origin_val)
+        });
+        if !is_allowed {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+    }
+
     // API 문서 경로가 아닌데 허용 목록에 없는 Origin 헤더가 들어오면 403 Forbidden 반환
     if !is_swagger {
         if let Some(origin_val) = origin {

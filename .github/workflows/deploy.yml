@@ -95,6 +95,7 @@ jobs:
           KAKAO_CLIENT_SECRET: ${{ secrets.KAKAO_CLIENT_SECRET }}
           KAKAO_REFRESH_TOKEN: ${{ secrets.KAKAO_REFRESH_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GOOGLE_ALLOWED_CLIENT_IDS: ${{ secrets.GOOGLE_ALLOWED_CLIENT_IDS }}
           APP_ADMIN_EMAILS: ${{ secrets.APP_ADMIN_EMAILS }}
           GRAFANA_TOKEN: ${{ secrets.GRAFANA_TOKEN }}
           LOKI_USER: ${{ secrets.LOKI_USER }}
@@ -185,6 +186,7 @@ jobs:
           KAKAO_CLIENT_SECRET: ${{ secrets.KAKAO_CLIENT_SECRET }}
           KAKAO_REFRESH_TOKEN: ${{ secrets.KAKAO_REFRESH_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GOOGLE_ALLOWED_CLIENT_IDS: ${{ secrets.GOOGLE_ALLOWED_CLIENT_IDS }}
           APP_ADMIN_EMAILS: ${{ secrets.APP_ADMIN_EMAILS }}
           GRAFANA_TOKEN: ${{ secrets.GRAFANA_TOKEN }}
           LOKI_USER: ${{ secrets.LOKI_USER }}

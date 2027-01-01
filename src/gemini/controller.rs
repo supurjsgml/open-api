@@ -20,6 +20,10 @@ use crate::gemini::{rate_limit, service};
 
 /// 멀티모달 요약 요청 최대 바디 크기 (15 MiB)
 const MAX_SUMMARIZE_BODY_BYTES: usize = 15 * 1024 * 1024;
+/// 분석 텍스트 최대 허용 길이 (문자 수 기준)
+const MAX_TEXT_LENGTH: usize = 200_000;
+/// 프롬프트 최대 허용 길이 (문자 수 기준)
+const MAX_PROMPT_LENGTH: usize = 10_000;
 /// 최대 첨부 이미지 개수
 const MAX_IMAGE_COUNT: usize = 4;
 /// 개별 이미지 Base64 문자열 최대 길이 (약 4MB 원본 대응)
@@ -49,6 +53,8 @@ pub struct TokenInfo {
     pub user_id: Option<String>,
     pub sub: Option<String>,
     pub email: Option<String>,
+    pub aud: Option<String>,
+    pub azp: Option<String>,
     pub error: Option<String>,
 }
 
@@ -92,6 +98,10 @@ pub async fn summarize(
     };
 
     let token = auth_str.trim_start_matches("Bearer ").trim().to_string();
+    if token.is_empty() {
+        warn!("[Gemini Auth] Empty Bearer token");
+        return plain_text_response("ERROR: 인증 토큰이 누락되었습니다. 구글 로그인이 필요합니다.");
+    }
 
     // Google OAuth2 토큰 유효성 검증 (캐시 우선 조회)
     let Some(token_info) = verify_google_token(&state, &token).await else {
@@ -100,6 +110,15 @@ pub async fn summarize(
             "ERROR: 유효하지 않은 구글 인증 토큰입니다. 다시 로그인해 주세요.",
         );
     };
+
+    // 허용된 Google OAuth Client ID 목록이 설정된 경우 aud/azp 검증
+    if !is_allowed_client_id(&state.config.google_allowed_client_ids, &token_info) {
+        warn!(
+            "[Gemini Auth] Rejected token from unauthorized OAuth client - aud: {:?}, azp: {:?}",
+            token_info.aud, token_info.azp
+        );
+        return plain_text_response("ERROR: 허용되지 않은 앱의 구글 인증 토큰입니다.");
+    }
 
     // 일일 한도 차감 전 멀티모달 입력 유효성 검증
     if let Err(err_msg) = validate_summary_request(&req_dto) {
@@ -136,8 +155,47 @@ pub async fn summarize(
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
+/// 허용된 OAuth Client ID 목록이 설정된 경우 토큰의 aud 또는 azp 일치 여부를 확인합니다.
+pub fn is_allowed_client_id(allowed_client_ids: &[String], token_info: &TokenInfo) -> bool {
+    if allowed_client_ids.is_empty() {
+        return true;
+    }
+
+    let aud_matches = token_info
+        .aud
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|aud| allowed_client_ids.iter().any(|allowed| allowed == aud));
+    let azp_matches = token_info
+        .azp
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|azp| allowed_client_ids.iter().any(|allowed| allowed == azp));
+
+    aud_matches || azp_matches
+}
+
 /// 요약 및 멀티모달 이미지 첨부 요청의 유효성을 검증합니다.
 pub fn validate_summary_request(req_dto: &GeminiReqDTO) -> Result<(), &'static str> {
+    if let Some(model) = req_dto.model.as_deref() {
+        let trimmed = model.trim();
+        if !trimmed.is_empty() && !service::is_valid_model(trimmed) {
+            return Err("ERROR: 허용되지 않은 모델명입니다.");
+        }
+    }
+
+    if let Some(text) = req_dto.text.as_deref()
+        && text.chars().count() > MAX_TEXT_LENGTH
+    {
+        return Err("ERROR: 분석할 텍스트 길이가 허용 한도(200000자)를 초과했습니다.");
+    }
+
+    if let Some(prompt) = req_dto.prompt.as_deref()
+        && prompt.chars().count() > MAX_PROMPT_LENGTH
+    {
+        return Err("ERROR: 프롬프트 길이가 허용 한도(10000자)를 초과했습니다.");
+    }
+
     let has_text = req_dto
         .text
         .as_deref()
@@ -203,13 +261,16 @@ async fn verify_google_token(state: &AppState, token: &str) -> Option<TokenInfo>
 
     let url = format!(
         "https://oauth2.googleapis.com/tokeninfo?access_token={}",
-        token
+        urlencoding::encode(token)
     );
 
     let resp = match state.http_client.get(&url).send().await {
         Ok(r) => r,
         Err(e) => {
-            error!("[Gemini Auth] Token verification failed with error: {}", e);
+            error!(
+                "[Gemini Auth] Token verification failed with error: {}",
+                e.without_url()
+            );
             return None;
         }
     };
@@ -225,7 +286,10 @@ async fn verify_google_token(state: &AppState, token: &str) -> Option<TokenInfo>
     let info: TokenInfo = match resp.json().await {
         Ok(i) => i,
         Err(e) => {
-            error!("[Gemini Auth] Failed to parse tokeninfo JSON: {}", e);
+            error!(
+                "[Gemini Auth] Failed to parse tokeninfo JSON: {}",
+                e.without_url()
+            );
             return None;
         }
     };

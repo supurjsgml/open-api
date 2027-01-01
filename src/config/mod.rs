@@ -80,6 +80,7 @@ pub struct AppConfig {
     pub keys: KeyConfig,
     pub common_constants: CommonConstants,
     pub admin_emails: Vec<String>,
+    pub google_allowed_client_ids: Vec<String>,
     pub daily_limit: i64,
     pub kafka: KafkaSettings,
     pub loki: LokiConfig,
@@ -183,6 +184,14 @@ impl AppConfig {
             .filter(|s| !s.is_empty())
             .collect::<Vec<_>>();
 
+        // 콤마(,)로 구분된 허용 Google OAuth Client ID 목록 파싱
+        let google_allowed_client_ids = env::var("GOOGLE_ALLOWED_CLIENT_IDS")
+            .unwrap_or_default()
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>();
+
         let daily_limit = env::var("APP_DAILY_LIMIT")
             .ok()
             .and_then(|v| v.parse::<i64>().ok())
@@ -223,6 +232,7 @@ impl AppConfig {
             },
             common_constants: CommonConstants { file_path },
             admin_emails,
+            google_allowed_client_ids,
             daily_limit,
             kafka: KafkaSettings {
                 bootstrap_servers: env::var("KAFKA_BOOTSTRAP_SERVERS")

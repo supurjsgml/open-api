@@ -63,6 +63,8 @@ properties:
             value: "${KAKAO_REFRESH_TOKEN}"
           - name: GEMINI_API_KEY
             value: "${GEMINI_API_KEY}"
+          - name: GOOGLE_ALLOWED_CLIENT_IDS
+            value: "${GOOGLE_ALLOWED_CLIENT_IDS}"
           - name: APP_ADMIN_EMAILS
             value: "${APP_ADMIN_EMAILS}"
           - name: GRAFANA_TOKEN
