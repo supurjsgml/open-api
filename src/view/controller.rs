@@ -287,6 +287,24 @@ pub async fn openapi_json() -> Json<Value> {
                     }
                 }
             },
+            "/member/jobKorea/verify": {
+                "post": {
+                    "tags": ["Member"],
+                    "summary": "잡코리아 2단계 인증번호 검증",
+                    "operationId": "jobKoreaVerifyTwoFactor",
+                    "requestBody": {
+                        "required": true,
+                        "content": {
+                            "application/json": {
+                                "schema": { "$ref": "#/components/schemas/TwoFactorVerifyReqDTO" }
+                            }
+                        }
+                    },
+                    "responses": {
+                        "200": { "description": "OK" }
+                    }
+                }
+            },
             "/member/jobKorea/logout": {
                 "post": {
                     "tags": ["Member"],
@@ -439,6 +457,13 @@ pub async fn openapi_json() -> Json<Value> {
                         "id": { "type": "string" },
                         "pw": { "type": "string" },
                         "token": { "type": "string" }
+                    }
+                },
+                "TwoFactorVerifyReqDTO": {
+                    "type": "object",
+                    "properties": {
+                        "authSessionId": { "type": "string" },
+                        "code": { "type": "string" }
                     }
                 }
             }

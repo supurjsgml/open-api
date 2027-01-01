@@ -1,4 +1,4 @@
-﻿use std::env;
+use std::env;
 
 use crate::common::constants::{
     ApiEndpointConfig, AuthEndpointConfig, BatchConfig, CommonConstants, GeminiEndpointConfig,
@@ -91,8 +91,8 @@ pub struct AppConfig {
 impl AppConfig {
     /// 환경변수 및 실행 프로필(local, dev, prod)별 기본값을 읽어 설정 객체를 초기화
     pub fn from_env() -> Self {
-        // 루트 경로에 .env 파일이 있으면 환경변수로 로드하고, 없으면 무시
-        let _ = dotenvy::dotenv();
+        // 현재 프로젝트 루트의 .env 파일만 읽어 독립적으로 환경변수를 로드하고, 없으면 무시
+        let _ = dotenvy::from_filename(".env");
 
         // 활성 프로필 결정 (환경변수가 없으면 local 사용)
         let profile = env::var("SPRING_PROFILES_ACTIVE")
@@ -105,8 +105,7 @@ impl AppConfig {
             .and_then(|v| v.parse::<u16>().ok())
             .unwrap_or(8080);
 
-        let redis_host = env::var("REDIS_HOST")
-            .unwrap_or_else(|_| "localhost".to_string());
+        let redis_host = env::var("REDIS_HOST").unwrap_or_else(|_| "localhost".to_string());
         let redis_port = env::var("REDIS_PORT")
             .ok()
             .and_then(|v| v.parse::<u16>().ok())
@@ -170,19 +169,10 @@ impl AppConfig {
             },
         };
 
-        // local 프로필일 때는 기본 키 값을 폴백으로 사용
         let is_local = profile == "local";
-        let kakao_client_id = env::var("KAKAO_CLIENT_ID")
-            .unwrap_or_else(|_| if is_local { "뭐게요".to_string() } else { String::new() });
-        let kakao_client_secret = env::var("KAKAO_CLIENT_SECRET")
-            .unwrap_or_else(|_| if is_local { "뭘까".to_string() } else { String::new() });
-        let kakao_refresh_token = env::var("KAKAO_REFRESH_TOKEN").unwrap_or_else(|_| {
-            if is_local {
-                "궁굼하지롱".to_string()
-            } else {
-                String::new()
-            }
-        });
+        let kakao_client_id = env::var("KAKAO_CLIENT_ID").unwrap_or_default();
+        let kakao_client_secret = env::var("KAKAO_CLIENT_SECRET").unwrap_or_default();
+        let kakao_refresh_token = env::var("KAKAO_REFRESH_TOKEN").unwrap_or_default();
         let gemini_api_key = env::var("GEMINI_API_KEY").unwrap_or_default();
 
         // 콤마(,)로 구분된 관리자 이메일 목록 파싱 (일일 한도 제한 면제 대상)

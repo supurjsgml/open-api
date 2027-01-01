@@ -75,6 +75,15 @@ pub fn failed<T>() -> ApiBodyResponse<T> {
 
 /// 에러 메시지를 포함한 실패 응답 생성
 pub fn failed_message<T>(message: impl Into<String>) -> ApiBodyResponse<T> {
+    failed_data_message_opt(None, message)
+}
+
+/// 결과 데이터와 에러 메시지를 포함한 실패 응답 생성
+pub fn failed_data_message<T>(data: T, message: impl Into<String>) -> ApiBodyResponse<T> {
+    failed_data_message_opt(Some(data), message)
+}
+
+fn failed_data_message_opt<T>(data: Option<T>, message: impl Into<String>) -> ApiBodyResponse<T> {
     let header = HeaderSuccess::new(
         "INTERNAL_SERVER_ERROR",
         messages_utils::get_message(MessageEnum::Default.code()),
@@ -85,6 +94,6 @@ pub fn failed_message<T>(message: impl Into<String>) -> ApiBodyResponse<T> {
         message: message.into(),
         header: Some(header),
         page: None,
-        data: None,
+        data,
     }
 }
