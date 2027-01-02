@@ -5,6 +5,7 @@ use serde_json::Value;
 use tracing::{error, info};
 
 use crate::AppState;
+use crate::common::aca_service;
 use crate::kakao::dto::KakaoTokenResDTO;
 use crate::kakao::template::{Button, KakaoTextTemplate, Link};
 
@@ -140,40 +141,61 @@ pub async fn refresh_kakao_token(state: &AppState) -> Result<KakaoTokenResDTO, S
     })
 }
 
-/// API 서버 내부 에러 발생 시 카카오톡 알림을 전송합니다. (재시작 경로: `/api/lightsail/restart-api`)
+/// API 서버 내부 에러 발생 시 카카오톡 알림을 전송합니다. (대상: `rest-api`, 발생 리비전 포함)
 pub async fn send_kakao(state: &AppState, msg: &str) {
-    if let Err(e) = send_kakao_message(state, msg, "/api/lightsail/restart-api").await {
+    let restart_path = aca_service::build_restart_path(
+        &state.config.aca,
+        "rest-api",
+        &state.config.aca.current_revision,
+    );
+    if let Err(e) = send_kakao_message(state, msg, restart_path.as_deref(), "rest-api 재시작").await {
         error!("카카오톡 전송 중 예외 발생: {}", e);
     }
 }
 
-/// 외부 서버(배치 등)에서 요청한 카카오톡 알림을 전송합니다. (재시작 경로: `/api/lightsail/restart`)
+/// 외부 서버(배치 등)에서 요청한 카카오톡 알림을 전송합니다. (대상: `scheduler-job`)
 pub async fn send_kakao_external(state: &AppState, msg: &str) {
-    if let Err(e) = send_kakao_message(state, msg, "/api/lightsail/restart").await {
+    let restart_path = aca_service::build_restart_path(&state.config.aca, "scheduler-job", "");
+    if let Err(e) =
+        send_kakao_message(state, msg, restart_path.as_deref(), "scheduler-job 재시작").await
+    {
         error!("카카오톡 전송 중 예외 발생: {}", e);
     }
 }
 
 /// 지정된 재시작 경로 버튼을 포함한 카카오톡 나에게 보내기 메시지를 발송합니다.
-async fn send_kakao_message(state: &AppState, msg: &str, restart_path: &str) -> Result<(), String> {
+async fn send_kakao_message(
+    state: &AppState,
+    msg: &str,
+    restart_path: Option<&str>,
+    button_title: &str,
+) -> Result<(), String> {
     let access_token = get_access_token(state).await?;
-    let restart_url = format!("{}{}", state.config.rest_api.base_url, restart_path);
-
-    let link = Link {
-        web_url: restart_url.clone(),
-        mobile_web_url: restart_url,
+    let base_link = Link {
+        web_url: state.config.rest_api.base_url.clone(),
+        mobile_web_url: state.config.rest_api.base_url.clone(),
     };
 
-    let button = Button {
-        title: "서버 재시작 가쥬아".to_string(),
-        link: link.clone(),
+    let buttons = match restart_path {
+        Some(path) if !path.is_empty() => {
+            let restart_url = format!("{}{}", state.config.rest_api.base_url, path);
+            let button_link = Link {
+                web_url: restart_url.clone(),
+                mobile_web_url: restart_url,
+            };
+            vec![Button {
+                title: button_title.to_string(),
+                link: button_link,
+            }]
+        }
+        _ => Vec::new(),
     };
 
     let template = KakaoTextTemplate {
         object_type: "text".to_string(),
         text: format!("[에러 발생] : {}", msg),
-        link,
-        buttons: vec![button],
+        link: base_link,
+        buttons,
     };
 
     let template_json = serde_json::to_string(&template)

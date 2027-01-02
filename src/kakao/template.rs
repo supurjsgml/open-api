@@ -6,6 +6,7 @@ pub struct KakaoTextTemplate {
     pub object_type: String,
     pub text: String,
     pub link: Link,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub buttons: Vec<Button>,
 }
 

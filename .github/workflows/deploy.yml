@@ -101,6 +101,7 @@ jobs:
           LOKI_USER: ${{ secrets.LOKI_USER }}
           LOKI_TOKEN: ${{ secrets.LOKI_TOKEN }}
           AXIOM_TOKEN: ${{ secrets.AXIOM_TOKEN }}
+          ACA_RESTART_SECRET: ${{ secrets.ACA_RESTART_SECRET }}
         run: |
           REPO_LOWER=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
           export IMAGE_TAG="ghcr.io/${REPO_LOWER}:${{ github.sha }}"
@@ -110,6 +111,8 @@ jobs:
           fi
           export NEW_RUST_REV="rest-api--rust-${SHORT_SHA}"
           export MANAGED_ENV_ID=$(az containerapp env show --name cluster-rest-api --resource-group guney-aks --query id -o tsv)
+          export AZURE_SUBSCRIPTION_ID=$(az account show --query id -o tsv)
+          export AZURE_RESOURCE_GROUP="guney-aks"
 
           envsubst < manifests/app.yml > manifests/app.rendered.yml
 
@@ -192,6 +195,7 @@ jobs:
           LOKI_USER: ${{ secrets.LOKI_USER }}
           LOKI_TOKEN: ${{ secrets.LOKI_TOKEN }}
           AXIOM_TOKEN: ${{ secrets.AXIOM_TOKEN }}
+          ACA_RESTART_SECRET: ${{ secrets.ACA_RESTART_SECRET }}
         run: |
           REPO_LOWER=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
           export IMAGE_TAG="ghcr.io/${REPO_LOWER}:latest"
@@ -201,6 +205,8 @@ jobs:
           fi
           export NEW_RUST_REV="rest-api--rust-${SHORT_SHA}"
           export MANAGED_ENV_ID=$(az containerapp env show --name cluster-rest-api --resource-group guney-aks --query id -o tsv)
+          export AZURE_SUBSCRIPTION_ID=$(az account show --query id -o tsv)
+          export AZURE_RESOURCE_GROUP="guney-aks"
 
           envsubst < manifests/app.yml > manifests/app.rendered.yml
 

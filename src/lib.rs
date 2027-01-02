@@ -21,6 +21,7 @@ use tower_http::compression::CompressionLayer;
 use tower_http::cors::{AllowHeaders, AllowOrigin, CorsLayer};
 use tower_http::services::{ServeDir, ServeFile};
 
+use crate::common::aca_service::AcaCooldownMap;
 use crate::common::core::{
     handle_no_resource_found, request_logging_middleware, security_origin_middleware,
 };
@@ -40,6 +41,7 @@ pub struct AppState {
     pub model_list_cache: ModelListCache,
     pub axiom_sender: AxiomBatchSender,
     pub loki_sender: LokiSender,
+    pub aca_cooldowns: AcaCooldownMap,
 }
 
 impl AppState {
@@ -55,6 +57,7 @@ impl AppState {
 
         let axiom_sender = AxiomBatchSender::start(&config.axiom);
         let loki_sender = LokiSender::start(&config.loki);
+        let aca_cooldowns: AcaCooldownMap = Arc::new(RwLock::new(HashMap::new()));
         crate::grafana::metrics::start_otlp_metrics_exporter(http_client.clone(), &config);
 
         Self {
@@ -65,6 +68,7 @@ impl AppState {
             model_list_cache,
             axiom_sender,
             loki_sender,
+            aca_cooldowns,
         }
     }
 }
@@ -97,7 +101,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .merge(internal::controller::router())
         .merge(kakao::controller::router())
         .merge(member::controller::router())
-        .merge(common::lightsail_controller::router())
+        .merge(common::aca_controller::router())
         .merge(common::controller::router())
         .merge(kafka::controller::router())
         .merge(junit::controller::router())

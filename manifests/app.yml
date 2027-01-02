@@ -3,6 +3,8 @@ location: koreasouth
 name: rest-api
 resourceGroup: guney-aks
 type: Microsoft.App/containerApps
+identity:
+  type: SystemAssigned
 properties:
   managedEnvironmentId: ${MANAGED_ENV_ID}
   configuration:
@@ -75,6 +77,12 @@ properties:
             value: "${LOKI_TOKEN}"
           - name: AXIOM_TOKEN
             value: "${AXIOM_TOKEN}"
+          - name: AZURE_SUBSCRIPTION_ID
+            value: "${AZURE_SUBSCRIPTION_ID}"
+          - name: AZURE_RESOURCE_GROUP
+            value: "${AZURE_RESOURCE_GROUP}"
+          - name: ACA_RESTART_SECRET
+            value: "${ACA_RESTART_SECRET}"
     scale:
       minReplicas: 2
       maxReplicas: 5

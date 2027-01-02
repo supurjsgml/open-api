@@ -75,7 +75,12 @@ pub async fn request_logging_middleware(req: Request<Body>, next: Next) -> Respo
         });
 
         let ip = IpExtractor::extract(headers, None);
-        let request_url = req.uri().to_string();
+        // 서명 파라미터(sig)가 로그에 남지 않도록 ACA 재시작 경로는 쿼리를 제외하고 기록
+        let request_url = if path.starts_with("/api/aca/") {
+            path.to_string()
+        } else {
+            req.uri().to_string()
+        };
         let method = req.method().to_string();
 
         info!(

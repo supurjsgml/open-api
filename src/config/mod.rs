@@ -69,6 +69,19 @@ pub struct KafkaSettings {
     pub client_id: String,
 }
 
+/// Azure Container Apps(ACA) 리비전 재시작 설정
+#[derive(Debug, Clone)]
+pub struct AcaConfig {
+    pub subscription_id: String,
+    pub resource_group: String,
+    pub restart_secret: String,
+    pub current_revision: String,
+    pub api_version: String,
+    pub token_ttl_secs: i64,
+    pub cooldown_secs: u64,
+    pub allowed_apps: Vec<String>,
+}
+
 /// 애플리케이션 전체 환경 설정을 통합 관리하는 구조체
 #[derive(Debug, Clone)]
 pub struct AppConfig {
@@ -86,6 +99,7 @@ pub struct AppConfig {
     pub loki: LokiConfig,
     pub axiom: AxiomConfig,
     pub grafana_otlp: GrafanaOtlpConfig,
+    pub aca: AcaConfig,
     pub allowed_origins: Vec<String>,
 }
 
@@ -268,6 +282,24 @@ impl AppConfig {
                     token: grafana_token,
                     step_secs: 60,
                 }
+            },
+            aca: AcaConfig {
+                subscription_id: env::var("AZURE_SUBSCRIPTION_ID").unwrap_or_default(),
+                resource_group: env::var("AZURE_RESOURCE_GROUP")
+                    .unwrap_or_else(|_| "guney-aks".to_string()),
+                restart_secret: env::var("ACA_RESTART_SECRET").unwrap_or_default(),
+                current_revision: env::var("CONTAINER_APP_REVISION").unwrap_or_default(),
+                api_version: env::var("ACA_API_VERSION")
+                    .unwrap_or_else(|_| "2025-07-01".to_string()),
+                token_ttl_secs: env::var("ACA_TOKEN_TTL_SECS")
+                    .ok()
+                    .and_then(|v| v.parse::<i64>().ok())
+                    .unwrap_or(86400),
+                cooldown_secs: env::var("ACA_COOLDOWN_SECS")
+                    .ok()
+                    .and_then(|v| v.parse::<u64>().ok())
+                    .unwrap_or(30),
+                allowed_apps: vec!["rest-api".to_string(), "scheduler-job".to_string()],
             },
             allowed_origins,
         }
