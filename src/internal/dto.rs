@@ -37,3 +37,20 @@ pub struct VisitorHitReqDTO {
     #[serde(default)]
     pub is_new_session: bool,
 }
+
+/// 봇 차단 IP 항목 응답 DTO
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotBanEntryDTO {
+    pub ip: String,
+    pub expires_at: i64,
+}
+
+/// 봇 차단 IP 등록 요청 DTO
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotBanReqDTO {
+    pub ip: Option<String>,
+    pub reason: Option<String>,
+    pub ttl_days: Option<i64>,
+}

@@ -1,15 +1,21 @@
 use std::collections::HashMap;
+use std::net::IpAddr;
 
 use chrono::{Duration, Utc};
 use chrono_tz::Asia::Seoul;
 use redis::AsyncCommands;
-use tracing::{error, info};
+use tracing::{error, info, warn};
 
 use crate::AppState;
-use crate::internal::dto::{DashboardStatsDTO, PageVisitsDTO, VisitorHitReqDTO};
+use crate::internal::dto::{BotBanEntryDTO, BotBanReqDTO, DashboardStatsDTO, PageVisitsDTO, VisitorHitReqDTO};
 
 const VISITOR_KEY_PREFIX: &str = "visitor_count:";
 const PAGE_VISITS_KEY: &str = "page_visits";
+const BOT_BAN_KEY: &str = "botguard:ban";
+const DEFAULT_BAN_TTL_DAYS: i64 = 90;
+const MAX_BAN_TTL_DAYS: i64 = 365;
+const MAX_BOT_BANS: isize = 10_000;
+const MILLIS_PER_DAY: i64 = 86_400_000;
 
 /// 최근 7일간의 일별 방문자 수와 증감 추이를 조회합니다.
 pub async fn get_dashboard_stats(state: &AppState) -> DashboardStatsDTO {
@@ -161,5 +167,134 @@ fn format_with_commas(n: i64) -> String {
         format!("-{}", result)
     } else {
         result
+    }
+}
+
+/// Redis ZSET(`botguard:ban`)에서 만료되지 않은 봇 차단 IP 목록을 조회합니다.
+pub async fn get_bot_bans(state: &AppState) -> Vec<BotBanEntryDTO> {
+    let Some(ref client) = state.redis_client else {
+        return Vec::new();
+    };
+    let Ok(mut conn) = client.get_multiplexed_async_connection().await else {
+        error!("Failed to connect to Redis for get_bot_bans");
+        return Vec::new();
+    };
+
+    let now_ms = Utc::now().timestamp_millis() as f64;
+    let res: redis::RedisResult<(i64, Vec<(String, f64)>)> = redis::pipe()
+        .cmd("ZREMRANGEBYSCORE")
+        .arg(BOT_BAN_KEY)
+        .arg("-inf")
+        .arg(now_ms)
+        .cmd("ZRANGEBYSCORE")
+        .arg(BOT_BAN_KEY)
+        .arg(now_ms)
+        .arg("+inf")
+        .arg("WITHSCORES")
+        .query_async(&mut conn)
+        .await;
+
+    match res {
+        Ok((_, entries)) => entries
+            .into_iter()
+            .map(|(ip, score)| BotBanEntryDTO {
+                ip,
+                expires_at: score as i64,
+            })
+            .collect(),
+        Err(e) => {
+            error!("Redis 봇 차단 목록 조회 중 오류 발생: {}", e);
+            Vec::new()
+        }
+    }
+}
+
+/// 공인 IP를 검증한 뒤 Redis ZSET(`botguard:ban`)에 만료 시각과 함께 등록합니다.
+pub async fn add_bot_ban(state: &AppState, req_dto: BotBanReqDTO) -> bool {
+    let Some(normalized_ip) = req_dto.ip.as_deref().and_then(normalize_public_ip) else {
+        warn!("유효하지 않거나 비공인 IP 차단 요청 무시: {:?}", req_dto.ip);
+        return false;
+    };
+
+    let Some(ref client) = state.redis_client else {
+        return false;
+    };
+    let Ok(mut conn) = client.get_multiplexed_async_connection().await else {
+        error!("Failed to connect to Redis for add_bot_ban");
+        return false;
+    };
+
+    let ttl_days = req_dto
+        .ttl_days
+        .unwrap_or(DEFAULT_BAN_TTL_DAYS)
+        .clamp(1, MAX_BAN_TTL_DAYS);
+    let now_ms = Utc::now().timestamp_millis();
+    let expires_at_ms = now_ms + ttl_days * MILLIS_PER_DAY;
+
+    let res: redis::RedisResult<()> = redis::pipe()
+        .cmd("ZREMRANGEBYSCORE")
+        .arg(BOT_BAN_KEY)
+        .arg("-inf")
+        .arg(now_ms as f64)
+        .ignore()
+        .cmd("ZADD")
+        .arg(BOT_BAN_KEY)
+        .arg(expires_at_ms as f64)
+        .arg(&normalized_ip)
+        .ignore()
+        .cmd("ZREMRANGEBYRANK")
+        .arg(BOT_BAN_KEY)
+        .arg(0)
+        .arg(-(MAX_BOT_BANS + 1))
+        .ignore()
+        .query_async(&mut conn)
+        .await;
+
+    match res {
+        Ok(()) => {
+            warn!(
+                "봇 IP 차단 등록 완료: ip={}, reason={:?}, ttlDays={}",
+                normalized_ip, req_dto.reason, ttl_days
+            );
+            true
+        }
+        Err(e) => {
+            error!("Redis 봇 차단 IP 등록 중 오류 발생 (ip={}): {}", normalized_ip, e);
+            false
+        }
+    }
+}
+
+/// 사설/루프백/링크로컬/멀티캐스트를 제외한 공인 IP 문자열만 정규화해 반환합니다.
+fn normalize_public_ip(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let cleaned = trimmed.strip_prefix("::ffff:").unwrap_or(trimmed);
+    let addr: IpAddr = cleaned.parse().ok()?;
+
+    let is_non_public = match addr {
+        IpAddr::V4(v4) => {
+            v4.is_private()
+                || v4.is_loopback()
+                || v4.is_link_local()
+                || v4.is_broadcast()
+                || v4.is_unspecified()
+                || v4.is_multicast()
+        }
+        IpAddr::V6(v6) => {
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (v6.segments()[0] & 0xfe00) == 0xfc00
+                || (v6.segments()[0] & 0xffc0) == 0xfe80
+        }
+    };
+
+    if is_non_public {
+        None
+    } else {
+        Some(addr.to_string())
     }
 }
