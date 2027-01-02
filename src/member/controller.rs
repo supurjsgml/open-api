@@ -25,23 +25,7 @@ pub async fn job_korea_login(
     State(state): State<Arc<AppState>>,
     Json(req_dto): Json<MemberReqDTO>,
 ) -> Json<ApiBodyResponse<MemberResDTO>> {
-    let res_opt = service::job_korea_login(&state, &req_dto).await;
-
-    match res_opt {
-        None => Json(api_res_util::failed()),
-        Some(res) => {
-            if let Some(ref err_code) = res.err_code {
-                if !err_code.trim().is_empty() {
-                    let msg = res.err_msg.clone().unwrap_or_default();
-                    if err_code == "9001" {
-                        return Json(api_res_util::failed_data_message(res, msg));
-                    }
-                    return Json(api_res_util::failed_message(msg));
-                }
-            }
-            Json(api_res_util::success_data_message(res, "SUCCESS"))
-        }
-    }
+    build_member_response(service::job_korea_login(&state, &req_dto).await, &["9001"])
 }
 
 /// POST `/member/jobKorea/verify`
@@ -50,23 +34,29 @@ pub async fn job_korea_verify(
     State(state): State<Arc<AppState>>,
     Json(req_dto): Json<TwoFactorVerifyReqDTO>,
 ) -> Json<ApiBodyResponse<MemberResDTO>> {
-    let res_opt = service::job_korea_verify(&state, &req_dto).await;
+    build_member_response(
+        service::job_korea_verify(&state, &req_dto).await,
+        &["9002", "9003"],
+    )
+}
 
-    match res_opt {
-        None => Json(api_res_util::failed()),
-        Some(res) => {
-            if let Some(ref err_code) = res.err_code {
-                if !err_code.trim().is_empty() {
-                    let msg = res.err_msg.clone().unwrap_or_default();
-                    if err_code == "9002" || err_code == "9003" {
-                        return Json(api_res_util::failed_data_message(res, msg));
-                    }
-                    return Json(api_res_util::failed_message(msg));
-                }
-            }
-            Json(api_res_util::success_data_message(res, "SUCCESS"))
+fn build_member_response(
+    res_opt: Option<MemberResDTO>,
+    passthrough_codes: &[&str],
+) -> Json<ApiBodyResponse<MemberResDTO>> {
+    let Some(res) = res_opt else {
+        return Json(api_res_util::failed());
+    };
+
+    if let Some(err_code) = res.err_code.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
+        let msg = res.err_msg.clone().unwrap_or_default();
+        if passthrough_codes.contains(&err_code) {
+            return Json(api_res_util::failed_data_message(res, msg));
         }
+        return Json(api_res_util::failed_message(msg));
     }
+
+    Json(api_res_util::success_data_message(res, "SUCCESS"))
 }
 
 /// POST `/member/jobKorea/logout`
